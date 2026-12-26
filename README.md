@@ -1,148 +1,75 @@
-# iOS AppGroup Signer
+# iOS AppGroup 签名工具
 
-**用免费 Apple ID 给 IPA 签名，并且保住 App Group 权限。**
+一个 Windows 上的通用 IPA 签名与安装前端，基础操作体验对齐 Cydia Impactor：打开一个窗口，管理 Apple ID、导入任意 IPA、选择设备，然后点击 **Start**。
 
-Windows 上的一个图形化小工具：点一下「开始签名」，它会自动打开 AltServer 藏在托盘里的
-`Sideload .ipa…` 菜单、帮你选好 IPA、把路径填进文件对话框，剩下的 Apple ID 密码和
-验证码由你亲自在 AltServer 的窗口里输入。
+本项目不是 GestaltX 或其他某个 App 的专用安装器，也不依赖 AltServer 托盘菜单。
 
-- **App Group 会保留**：GestaltX、带分享扩展/小组件的 App 都能用
-- **图形化操作**：不用记快捷键，不用翻托盘菜单，双击桌面图标即可
-- **完整开源**：MIT 协议，全部源码就一个 `Signer.ps1`，没有混淆、没有联网上传
-- **不碰你的账号**：Apple ID、密码、验证码全部只在 AltServer 自己的窗口里输入，本工具不收集、不保存
+## 重点功能
 
----
+- **自动获取并保留 App Group**：读取 IPA 主程序现有签名中的 `com.apple.security.application-groups`，在你的 Apple 开发者账号下注册对应组，把组挂到 App ID，再生成包含这些权限的描述文件并签名。
+- **便利的单窗口操作**：Apple ID、密码、IPA、UDID、双重认证和进度日志都在同一个窗口中。
+- **任意 IPA**：不绑定特定 Bundle ID 或应用名称。
+- **保留扩展**：可选择保留应用扩展，并为扩展分别申请 App ID 和描述文件。
+- **纯脚本后台**：只调用 iPASide Engine 命令行，不使用 UIAutomation、模拟鼠标、模拟键盘、窗口坐标或 AltServer 托盘。
+- **完整开源**：前端 PowerShell 源码、启动器和说明全部公开；后端同样采用 MIT 开源项目，不分发来源不明的闭源签名内核。
 
-## 为什么需要它
+## App Group 到底从哪里来
 
-用免费 Apple ID 侧载 IPA 时，不同工具对 **App Group（应用组）** 的处理完全不一样：
+**P12 文件只包含证书和私钥，不包含 App Group 权限。** 能否使用 App Group，由以下几项共同决定：
 
-| 工具 | App Group | 说明 |
-| --- | --- | --- |
-| Sideloadly | ❌ 直接丢掉 | 只申请最小权限的 App ID，不带应用组能力 |
-| Cydia Impactor | ❌ 已失效 | 登录请求太旧，被苹果服务器拒绝（503），项目长期无人维护 |
-| **AltServer / AltStore** | ✅ 自动申请 | 会把应用组改写成「原名 + 你的 Team ID」并注册到你的账号下 |
-| Xcode（需要 Mac） | ✅ 自动申请 | 原理相同 |
+1. IPA 原签名里声明了哪些 `group…` 标识；
+2. 这些组是否已在你的 Apple 开发者账号下注册；
+3. App Group 能力是否已挂到对应 App ID；
+4. 新描述文件是否包含这些组；
+5. 最终 Mach-O 的 entitlements 是否与新描述文件一致。
 
-所以会出现一个反直觉的现象：**一个 2023 年的老工具（AltServer）反而能解决新工具解决不了的问题。**
-原因不在"新旧"，而在于**它调用的是苹果哪一套接口**——详见下文「实现原理」。
-
-## App Group 是怎么拿到的
-
-App Group 权限不在证书（.p12）里，而在**描述文件（.mobileprovision）**里。要让它生效，需要三件事同时成立：
-
-1. 这个应用组在你的开发者账号下**注册成功**
-2. 你的 App ID 开通了 **App Groups 能力**
-3. 生成的描述文件里写入了 `com.apple.security.application-groups` 这个键和组名
-
-苹果规定应用组名字**全局唯一**。原作者注册的 `group.com.huami.gestultx` 你注册不到，
-所以 AltServer 的做法是：
-
-```
-原组名:  group.com.huami.gestultx
-改写后:  group.com.huami.gestultx.H22SV8FYWR      ← 后缀是你的 Team ID
-```
-
-它拿这个新名字去你的账号下注册，再写进描述文件。而 GestaltX 这类 App 在运行时
-会**自己读取签名里实际存在的应用组**（官方说明里写得很清楚），所以组名变了照样能用。
+本工具把这套流程交给 iPASide Engine 自动完成。若原组名已被其他开发者团队占用，后端会按你的 Team ID 改写为团队可用的组名，再让描述文件和最终签名保持一致。
 
 ## 使用方法
 
-### 准备
+1. 安装 Apple Devices 或 iTunes，使 Windows 能识别 iPhone/iPad。
+2. 双击 `启动签名工具.cmd`；首次运行会下载官方 iPASide 安装包，校验 SHA-256 后静默安装命令行引擎。
+3. 手机插线、解锁并信任电脑。
+4. 输入 Apple ID 邮箱和密码，导入 IPA，确认 UDID。
+5. 点击 **Start — 签名并安装**。
+6. 苹果要求双重认证时，在同一窗口输入 6 位验证码。
 
-1. **AltServer**（必须 1.8.1 或更高版本）：到 <https://altstore.io> 下载 Windows 版并安装
-2. **iTunes**：从苹果官网下载（不要用微软商店版），装完重启一次电脑
-3. 一台 iPhone + 一根能传数据的线
-4. 一个 Apple ID（建议用小号，主号有被风控的风险）
+密码只通过子进程环境变量交给后端，不出现在命令行、设置文件或日志中，也不会写入 Git。登录成功后，iPASide 只保存后续签名所需的会话信息。已经登录过时密码可留空。
 
-### 开工
+## 免费账号限制
 
-1. 手机插上电脑，**解锁**，弹出「要信任此电脑吗」就点「信任」并输入锁屏密码
-2. **关掉手机上的 VPN / 代理**（Shadowrocket、小火箭等）。开着的话电脑连不上手机
-3. 双击桌面的「iOS AppGroup Signer」，点「浏览…」选好 IPA，再点「开始签名」
-4. AltServer 会弹窗要 Apple ID 和密码 —— **直接在它的窗口里输入**
-5. 手机上弹出验证码，填进电脑的窗口
-6. 看到 `Installation Succeeded` 就装好了
+- 签名通常 7 天到期，需要重新签名。
+- 每台设备通常最多同时安装 3 个免费签名 App。
+- 每周约有 10 个 App ID 配额；保留扩展会消耗更多配额。
+- iOS 16 及以上通常需要开启开发者模式，并在“设置 → 通用 → VPN 与设备管理”中信任开发者。
 
-### 装完还要做两步
+## 后端与 503 修复
 
-- 手机：设置 → 通用 → VPN 与设备管理 → 点你的 Apple ID → **信任**
-- 手机：设置 → 隐私与安全性 → **开发者模式** → 打开 → 重启
+当前后端为 **iPASide Engine 1.2.21 或更新版本**：
 
-## 常见问题
+- 上游：<https://github.com/pwnapplehat/iPASide>
+- 官方发布：<https://github.com/pwnapplehat/iPASide/releases/tag/v1.2.21>
+- Windows 安装包 SHA-256：`141DAC134BFB62A60B1A76902617165026B58C68D7B081DF5EC1F468E09833C0`
 
-**Q：AltServer 报 `WinHttpReceiveResponse: 12002 / 12152`？**
-A：AltServer 版本太旧，升级到 1.8.1 以上。
+早期 `plumesign 2.7.3` 会在密码校验前被苹果 GSA 返回 HTTP 503。iPASide 1.2.21 使用一致的现代 Mac 客户端身份、补齐 GSA 请求头，并在多个 anisette 服务之间自动轮换；本工具不再通过“伪装点击”绕过问题，而是直接更换修复过登录协议的脚本后端。
 
-**Q：提示没有连接的设备 / 找不到手机？**
-A：手机没解锁、没点「信任」，或者手机上开着 VPN/代理。关掉代理再插一次。
+## 本地文件与隐私
 
-**Q：装好了但打开提示「没有可用的 App Group」？**
-A：说明这个 IPA 本身没有声明 App Group。用 `ldid` 把权限写进去再签（见下），
-或者确认你签的是带应用组声明的版本（GestaltX 1.2.4 已自带，无需处理）。
+- 后端：`%LOCALAPPDATA%\Programs\iPASide`
+- 设置和日志：`%LOCALAPPDATA%\iOSAppGroupSigner`
+- `settings.cfg` 只保存邮箱、IPA 路径和 UDID，不保存密码。
+- 日志、设置、IPA、证书和安装包均已加入 `.gitignore`，不应上传公开仓库。
 
-**Q：7 天后打不开了？**
-A：免费 Apple ID 签的 App 只有 7 天有效期，重新签一次即可。
+## 从源码运行
 
-**Q：免费账号有什么限制？**
-A：同时最多 3 个侧载应用；每 7 天最多注册 10 个 App ID（带扩展的 App 会占用 2 个）。
-
-### 给没有声明应用组的 IPA 补权限（可选）
-
-只有当 App 提示「没有可用的 App Group」时才需要。Windows 上用 [ldid](https://github.com/ProcursusTeam/ldid/releases)：
+需要 Windows PowerShell 5.1 或更新版本：
 
 ```powershell
-# 1. 解压 IPA，在解压目录里生成权限文件
-[IO.File]::WriteAllLines("$PWD\ents.plist", @(
-  '<?xml version="1.0" encoding="UTF-8"?>',
-  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-  '<plist version="1.0"><dict>',
-  '<key>com.apple.security.application-groups</key><array><string>group.com.example.app</string></array>',
-  '</dict></plist>'))
-
-# 2. 先处理扩展，再处理主程序
-.\ldid.exe "-Sents.plist" "Payload\YourApp.app\PlugIns\YourExt.appex\YourExt"
-.\ldid.exe "-Sents.plist" "Payload\YourApp.app\YourApp"
-
-# 3. 重新打包：右键 Payload 文件夹 → 压缩为 ZIP → 改名为 .ipa
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\Signer.ps1
 ```
 
-## 实现原理
+中文脚本必须保存为带 BOM 的 UTF-8；推荐直接使用 `启动签名工具.cmd`，它会自动规范编码。
 
-### 这个工具做了什么
+## 许可证
 
-它本身**不做签名**，签名是 AltServer 做的。它只做三件"人手容易点错"的事：
-
-1. `Win + B` 把键盘焦点送到任务栏托盘，再用 UI Automation 读出「显示隐藏的图标」按钮的坐标
-2. 按住 `Shift` 左键点击 AltServer 的菱形图标 —— **按住 Shift 才会出现 `Sideload .ipa…` 这一项**，
-   直接右键是看不到的
-3. 用 UI Automation 找到菜单项并触发，再把 IPA 路径填进文件对话框
-
-全部源码只有一个 `Signer.ps1`，可以直接用记事本打开看，没有混淆、没有二次打包、没有网络上传。
-
-### 为什么"老工具反而能解决新问题"
-
-很多人以为工具越新越强，其实关键在于**它走的是苹果哪一套接口**：
-
-- **Sideloadly**：登录流程是新的，但它只向苹果申请"最小权限"的 App ID，
-  从不申请 App Groups 这类能力，所以签出来的包天生没有应用组
-- **Cydia Impactor**：走的是很老的登录协议，苹果后来收紧了校验，
-  它发出的请求直接被服务器拒绝（503）。它不是"坏了"，是"没人跟着苹果改"
-- **AltServer**：登录流程虽然老，但它用的是 Xcode 同款的
-  `developerservices2.apple.com` 那套**开发者服务接口**。这套接口至今仍在服务，
-  而且支持能力（capabilities）的注册 —— 包括 App Groups、Keychain Sharing 等
-
-换句话说：**不是内核换了，是"走的门"不一样。**
-Sideloadly 走的是"只发证书"的窄门，AltServer 走的是 Xcode 那条能登记能力的宽门。
-苹果一直留着这条宽门，所以一个 2023 年的工具今天依然能办成 2026 年的事。
-
-## 开源协议
-
-MIT License，见 [LICENSE](LICENSE)。
-
-AltServer、AltStore 是 AltStore 团队的作品，本工具只是它的图形化外壳，
-不修改、不重新分发 AltServer 本体。请自行从 <https://altstore.io> 下载安装。
-
-## 免责声明
-
-仅用于给自己拥有的设备安装自己有权使用的应用。请遵守所在地区法律与 Apple 的相关条款。
+本前端以 MIT 许可证发布。iPASide Engine 同样采用 MIT 许可证；其源码、依赖和许可证归各自作者所有。Apple、iPhone、iOS 是 Apple Inc. 的商标，本项目与 Apple 无隶属关系。

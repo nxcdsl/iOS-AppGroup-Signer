@@ -1,4 +1,20 @@
+# 个人设置、日志与后端输出
+settings.cfg
 *.log
+backend-*
+
+# 签名材料和应用包
+*.ipa
+*.p12
+*.mobileprovision
+*.cer
+*.key
+
+# 下载的安装包与临时文件
+*.exe
+*.rejected
 *.tmp
+
+# 系统文件
 Thumbs.db
-desktop.ini
+Desktop.ini
